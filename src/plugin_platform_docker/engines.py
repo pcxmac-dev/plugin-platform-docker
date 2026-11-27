@@ -1,7 +1,8 @@
 """The Docker plugin's commands and what they answer, beside the library's docker.py: the windowless runner every
 docker command goes through (CREATE_NO_WINDOW on Windows, its output read as UTF-8 whatever this machine's code page
 is), `Engine` (the library's Docker with the listings and the changes the page needs besides its own), whether an
-engine is reached through WSL and in which distribution, and the engines' answers in words."""
+engine is reached through WSL and in which distribution, where the docker command of the engine that names no context
+and no host points (0.5.2: `follows`, `Engine.reaches`, `here_endpoint`), and the engines' answers in words."""
 from __future__ import annotations
 
 import json
@@ -28,6 +29,10 @@ LISTINGS = {  # what each listing asks (docker ... --format "{{json .}}": one JS
     "networks": ("network", "ls", "--no-trunc"),
 }
 STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z ?(.*)$")  # docker logs --timestamps
+REACH_S = 30.0  # `docker context inspect` at most: it reads the client's own files and asks no engine
+ENDPOINT_CHARS = 200  # an endpoint said in words is cut here
+LOOPBACK = re.compile(r"^tcp://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?/?$")  # an endpoint on this machine's loopback
+CONTEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$")  # a docker context's name, as docker takes one
 
 
 def text(raw) -> str:
@@ -177,6 +182,7 @@ class Engine(Docker):
 
     def __init__(self, *args, runner=None, streamer=None, **kw):
         self.last: tuple[int, str, str] = (0, "", "")  # the last command's exit code, output and errors
+        self._said = ""  # where it is said to be once its commands are sent to a context by name (`pinned`)
         given = runner if runner is not None else run
         self._stream = streamer if streamer is not None else stream  # (args, timeout, line, stop) -> (code, errors)
 
@@ -189,6 +195,26 @@ class Engine(Docker):
         """The command line the library's `_run` gives `args` (its prefix through WSL, its context or its host)."""
         return [self.command, *self.argv[1:], *(("--context", self.context) if self.context else ()),
                 *(("-H", self.host) if self.host else ()), *args]
+
+    @property
+    def where(self) -> str:
+        return self._said or super().where
+
+    def reaches(self) -> tuple[str, str]:
+        """Where this command sends what it is given while it names no context and no host: its current context's name
+        and that context's Docker endpoint, as the command itself resolves them (`docker context use`, DOCKER_CONTEXT,
+        DOCKER_HOST): `docker context inspect`, which reads the client's own files and asks no engine. DockerError when
+        it cannot say (a command that has no contexts, an answer that names none)."""
+        return current_context(self._run("context", "inspect", "--format", "{{json .}}", timeout=REACH_S))
+
+    def pinned(self, context: str) -> "Engine":
+        """This engine, every command of it sent to `context` by name (0.5.2): the context `reaches` read and the plugin
+        found to be this machine's, so that a `docker context use` made since moves nothing of it. It is said to be
+        where it was (`where`: "this machine")."""
+        if not CONTEXT.match(str(context)):
+            raise DockerError(f"{str(context)[:40]!r} is not a docker context's name")
+        self._said, self.context = self.where, str(context)
+        return self
 
     def pull_streaming(self, ref: str, log, timeout: float = PULL_S, stop=None) -> str:
         """`docker pull ref`, each line it prints given to `log` as it comes (a job's panel); what it printed. Refused,
@@ -258,6 +284,53 @@ def wsl_target(command: str) -> tuple[bool, str]:
         if a in ("-d", "--distribution") and i + 1 < len(argv):
             return True, argv[i + 1]
     return True, ""
+
+
+def follows(i: Instance) -> bool:
+    """Whether an engine is wherever this machine's docker command points: the library's `local` (docker.instances),
+    which names no context and no host, so that the command's current context decides (`docker context use`,
+    DOCKER_CONTEXT, DOCKER_HOST). One reached through WSL is its distribution's own."""
+    return i.name == "local" and not i.context and not i.host and not wsl_target(i.command)[0]
+
+
+def here_endpoint(end) -> bool:
+    """Whether a Docker endpoint is this machine's: a named pipe, a unix socket, or tcp to its loopback."""
+    end = str(end or "").strip().lower()
+    return end.startswith(("npipe:", "unix:")) or bool(LOOPBACK.match(end))
+
+
+def current_context(raw) -> tuple[str, str]:
+    """`docker context inspect`'s answer as (the context's name, its Docker endpoint): one JSON object (--format
+    "{{json .}}"), or a list of them (a command that prints its own way: the first). DockerError when it names none."""
+    raw = str(raw or "")
+    found = None
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        for line in raw.splitlines():
+            if line.strip().startswith("{"):
+                try:
+                    found = json.loads(line)
+                except ValueError:
+                    continue
+                break
+    if isinstance(found, list):
+        found = found[0] if found else None
+    if not isinstance(found, dict):
+        raise DockerError("docker context inspect named no context")
+    name = str(found.get("Name") or "").strip()
+    endpoints = found.get("Endpoints")
+    end = endpoints.get("docker") if isinstance(endpoints, dict) else None
+    host = str(end.get("Host") or "").strip() if isinstance(end, dict) else ""
+    if not CONTEXT.match(name) or not host:
+        raise DockerError("docker context inspect named no context with a Docker endpoint")
+    return name, host
+
+
+def pointed(context: str, endpoint: str) -> str:
+    """Where a docker command points, in words: its current context and that context's endpoint."""
+    end = "".join(c for c in str(endpoint) if c.isprintable())[:ENDPOINT_CHARS]
+    return f"the context {context} ({end})"
 
 
 def broken(i: Instance) -> bool:

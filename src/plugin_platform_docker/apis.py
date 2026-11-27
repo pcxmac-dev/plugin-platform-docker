@@ -69,7 +69,8 @@ DOCKER_CLI = Api(
         Area("Networks", "docker network (Networks): the networks containers join", _cli("network"),
              covered="listed with how many containers are on each"),
         Area("Contexts", "docker context: the engines the CLI knows (this machine's, a VPS over SSH), kept by the CLI itself",
-             _cli("context"), covered="each context is an engine of the Docker engines table"),
+             _cli("context"), covered="each context is an engine of the Docker engines table; where this machine's docker "
+                                      "command points is read before the engine named local is asked (0.5.2)"),
         Area("System", "docker version, docker system (info, df, events, prune): the engine itself", _cli("system"),
              covered="each engine's and its client's versions, and whether it answers"),
         Area("Image search", "docker search: Docker Hub searched by the engine (GET /images/search)", _cli("search"),
@@ -98,6 +99,10 @@ DOCKER_CLI = Api(
              used="each engine's version and whether it answers (the Docker engines table)", docs=_cli("version")),
         Call("docker context ls", "the CLI's contexts, as JSON (no engine asked: the CLI's own store)", "Contexts",
              used="an engine for each context", docs=_cli("context/ls")),
+        Call("docker context inspect", "the CLI's current context and its endpoint, as JSON (no engine asked: the CLI's "
+             "own store, DOCKER_CONTEXT and DOCKER_HOST)", "Contexts", docs=_cli("context/inspect"),
+             used=("where this machine's docker command points, read before the engine named local is asked anything "
+                   "(0.5.2): another machine's engine is not asked, this machine's is sent to that context by name")),
         Call("docker ps -a --no-trunc", "every container, stopped ones too (GET /containers/json?all=1)", "Containers",
              used="the Containers table", docs=_cli("container/ls")),
         Call("docker images --no-trunc", "the images (GET /images/json)", "Images", used="the Images table",

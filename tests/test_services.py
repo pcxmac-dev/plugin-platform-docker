@@ -49,16 +49,56 @@ def spec(owner="jenkins", name="ci", host=8080, lan=True, secrets=()):
         "memory": 2 << 30, "health": {"port": "web", "path": "/login", "ready_s": 30}}]}
 
 
+class OwnDocker:
+    """The library's FakeDocker as this machine's own docker command (0.5.2): `docker context inspect` answered from
+    `context` (its current context and that context's endpoint: the client's own files, no engine asked), and the
+    context each other command is sent to by name kept (`named`) and taken off before the stand-in reads it."""
+
+    def __init__(self, fake, context=("default", "npipe:////./pipe/docker_engine")):
+        self.fake, self.context = fake, context
+        self.named: list[str] = []
+        self.inspected = 0
+
+    def _own(self, argv) -> tuple[list[str], list[str]]:
+        argv = [str(a) for a in argv]
+        at = next(k for k, a in enumerate(argv) if a.rsplit("/", 1)[-1].lower() in ("docker", "docker.exe"))
+        if argv[at + 1:at + 2] == ["--context"]:
+            self.named.append(argv[at + 2])
+            argv = argv[:at + 1] + argv[at + 3:]
+        return argv, argv[at + 1:]
+
+    def __call__(self, argv, timeout, **kw):
+        argv, words = self._own(argv)
+        if words[:2] == ["context", "inspect"]:
+            self.inspected += 1
+            name, end = self.context
+            return 0, json.dumps({"Name": name, "Endpoints": {"docker": {"Host": end}}}), ""
+        return self.fake(argv, timeout, **kw)
+
+    def stream(self, argv, timeout, line, stop=None):
+        return self.fake.stream(self._own(argv)[0], timeout, line, stop)
+
+
+LOCAL = "local"
+
+
 class World:
-    def __init__(self, tmp_path, state="Running", holds=True):
-        self.fake = FakeDocker(version="29.9.3")
+    def __init__(self, tmp_path, state="Running", holds=True, local=None):
+        self.fake = FakeDocker(version="29.9.3") if local is None else local.fake
         self.wsl_cmd = FakeWsl(state=state)
         ubuntu = Ubuntu(wsl=Wsl(runner=self.wsl_cmd))
         self.login = standins.login({"JENKINS_ADMIN_PASSWORD": SECRET})
         out = standins.Outside(sleep=lambda s: None, health=lambda h, p, path: True, platform="windows::TEST",
                                holders=lambda port: [], folder=tmp_path)
-        self.docker = DockerPlugin(machines=[ubuntu], wsl=Wsl(runner=self.wsl_cmd), runner=self.fake,
-                                   streamer=self.fake.stream, service_runner=self.fake, env={}, outside=out)
+        if local is not None:  # this machine's own docker command (0.5.2), in place of Docker inside Liminal-Ubuntu
+            from liminal_libs.docker import Instance
+
+            self.docker = DockerPlugin(find=lambda: [Instance(LOCAL, "this machine", source="the docker command")],
+                                       wsl=Wsl(runner=self.wsl_cmd), runner=local, streamer=local.stream,
+                                       service_runner=local, env={}, outside=out)
+        else:
+            self.docker = DockerPlugin(machines=[ubuntu], wsl=Wsl(runner=self.wsl_cmd), runner=self.fake,
+                                       streamer=self.fake.stream, service_runner=self.fake, env={}, outside=out)
         self.app = Frame(self.login)
         self.firewall = StandInNetworkHost()
         self.holder = StandInWsl()
@@ -237,11 +277,13 @@ def test_a_windows_engine_is_left_to_the_windows_containers_plugin(tmp_path):
             return 0, json.dumps({"Client": {"Version": "29"}, "Server": {"Version": "29", "Os": "windows", "Arch": "x86_64"}}), ""
         return fake._answer_version(key, args, stdin, env, out)
     fake._answer = windows
-    p = DockerPlugin(find=lambda: [Instance("local", "this machine", source="the docker command")], runner=fake,
-                     streamer=fake.stream, service_runner=fake, wsl=Wsl(runner=FakeWsl()), env={},
+    own = OwnDocker(fake)  # 0.5.2: this machine's own docker command, pointing at this machine's engine
+    p = DockerPlugin(find=lambda: [Instance("local", "this machine", source="the docker command")], runner=own,
+                     streamer=own.stream, service_runner=own, wsl=Wsl(runner=FakeWsl()), env={},
                      outside=standins.Outside(sleep=lambda s: None, platform="windows::TEST", folder=tmp_path))
     t = p.runtime_targets()[0]
     assert t.state == "not here" and "Windows containers plugin" in t.why
+    assert own.inspected == 1 and own.named == ["default"] * len(fake.calls)  # each command sent to the context read
 
 
 def test_a_plain_stand_in_runner_never_runs_a_service_command_for_real(tmp_path):
@@ -324,3 +366,38 @@ def test_a_recipes_command_runs_through_docker_exec_for_its_owner_alone(world):
     assert argv[:5] == ["wsl", "-d", "Liminal-Ubuntu", "--exec", "docker"]
     with pytest.raises(Exception, match="Repository is a name"):
         world.jenkins.call("hosted_run", "jenkins/ci", "controller", "mkrepo", "-rf")
+
+
+# -- 0.5.2: `local` is this machine's engine, or it hosts nothing (the review of 2026-11-26, F3) ------------------------
+def test_local_pointed_at_another_machine_hosts_no_service_and_is_asked_nothing(tmp_path):
+    """`docker context use vps` (or DOCKER_HOST) made the engine named local the VPS: it was "ready", "on this
+    machine's disk", and a service's plan put its container and its volumes there. Now its target is not here, in
+    words, a plan on it is refused, and the engine is asked nothing at all: only the docker command, where it points."""
+    own = OwnDocker(FakeDocker(version="29.9.3"), context=("vps", "ssh://me@vps.example"))
+    w = World(tmp_path, local=own)
+    why = ("its docker command points at the context vps (ssh://me@vps.example): another machine's engine, which local "
+           "never means (docker context use, or DOCKER_CONTEXT, chose it)")
+    [t] = w.jenkins.call("hosting", "jenkins", {"linux": spec()})["targets"]
+    assert (t["id"], t["here"], t["state"], t["why"]) == (LOCAL, False, "not here", why)
+    assert t["fit"]["parts"]["target"] == {"fit": "cannot", "words": why}
+    w.page("docker", "grant_service", "jenkins", LOCAL)
+    with pytest.raises(Refusal, match="local is not on this machine: only this machine's engines host services"):
+        w.jenkins.call("service_plan", "install", "jenkins/ci", spec(), LOCAL, {})
+    assert own.fake.calls == [] and own.named == [] and own.inspected >= 1
+    own.context = ("default", "tcp://10.0.0.5:2376")  # DOCKER_HOST, to another machine
+    w.docker.refresh()
+    w.docker.forget_targets()
+    [t] = w.jenkins.call("hosting", "jenkins", {"linux": spec()})["targets"]
+    assert (t["here"], t["state"]) == (False, "not here") and t["why"].endswith("which local never means (DOCKER_HOST sets that)")
+    assert own.fake.calls == []
+
+
+def test_local_on_this_machine_hosts_as_before_each_command_sent_to_the_context_read(tmp_path):
+    own = OwnDocker(FakeDocker(version="29.9.3"), context=("rootless", "unix:///run/user/1000/docker.sock"))
+    w = World(tmp_path, local=own)
+    [t] = w.jenkins.call("hosting", "jenkins", {"linux": spec()})["targets"]
+    assert (t["id"], t["here"], t["state"], t["why"]) == (LOCAL, True, "ready", "")
+    rt = w.docker.runtime_of(w.docker.targets()[0])
+    assert rt.prefix[-2:] == ["--context", "rootless"]
+    rt.run("version", "--format", "{{json .}}")  # one of the library's own commands, through the service runner
+    assert own.fake.calls and own.named == ["rootless"] * len(own.fake.calls)

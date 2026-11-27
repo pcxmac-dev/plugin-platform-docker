@@ -35,6 +35,9 @@ library's icons.js has no box yet) over the library's `docker.py`:
   own, then killed) or restarted; a container removed (its image and volumes stay; a running one only once accepted
   again: it is killed first); an image pulled; an image removed (one a container was made from only once accepted
   again); a container's last lines read (its output and its errors in the order written, at this machine's time).
+  Since 0.5.2 a log is read from the page alone (`logs` in `PAGE_ONLY_HOOKS`): it holds whatever its software prints,
+  and Jenkins prints its unlock password into it. Another plugin's ask and an ask that names no one are refused before
+  the engine is asked anything; liminal-platform asks its login whether you are at the page.
 
 It is valid when at least one engine answers. With none: "no Docker engine here: install Docker Desktop, or Docker
 inside a WSL distribution through the WSL plugins"; with engines that do not answer, each one's reason.
@@ -45,6 +48,23 @@ stopped and its Docker is read once it runs (from the WSL plugin's terminal, say
 plugin offers in a distribution that is not Liminal's own is not asked at all. Nothing runs on its own: the plugin
 reads when the platform asks, keeps what it read 30 s (the page asks every few seconds; a change reads again at once;
 Read again asks now), holds no process and no thread between asks, and forgets what it read when detached.
+
+**`local` is this machine's engine, or it is not asked** (0.5.2). The engine named `local` names no context and no
+host, so the docker command decides where it goes: `docker context use vps`, `DOCKER_CONTEXT` or `DOCKER_HOST` made it
+a VPS, shown as "this machine", and a service's plan put its container and its data there. Before `local` is asked
+anything, at every read and before every change, log and pull, the plugin asks the command where it points
+(`docker context inspect`: the client's own files, no engine asked):
+
+- at this machine's engine (a named pipe, a unix socket, tcp to loopback): it is asked, and every command of it, a
+  service's too, names that context (`docker --context desktop-linux ...`), so a `docker context use` made afterwards
+  moves nothing that was read or is under way. The Docker engines table says where it points under "this machine";
+- at another machine's: it is not asked, and its row says why ("its docker command points at the context vps
+  (ssh://...): another machine's engine, which local never means"). That engine is the one listed by its own name
+  (`context:vps`), which hosts no service either. A change asked of `local` then is refused in the same words;
+- a command that cannot say (nerdctl has no contexts): it is read as before and its row says so, but it hosts no
+  service, since it is not shown to be this machine's.
+
+An engine reached through WSL is its distribution's own and is not asked this.
 
 Every command runs windowless (`CREATE_NO_WINDOW` on Windows), without this process's standard input, its output read
 as UTF-8 (a container's log may hold any bytes), through the library's `Docker` (the plugin's `Engine` adds the
@@ -84,6 +104,10 @@ registry's requests and a host that asked to wait, Docker Hub's anonymous pulls 
 `start`, `stop` or `restart`), `remove_container(engine, name, force)`, `logs(engine, name, lines)` (100 lines unless
 given, at most 2,000), `pull(engine, image, log)` (a job: `log` the platform's panel), `remove_image(engine, image, force)`. A refusal that `force` accepts
 names it (`accept`), and the page asks a second confirmation before sending it.
+
+Who may ask: `refresh` and `details` are reads anyone here may ask (`READ_HOOKS`); every change, the search box's two
+and, since 0.5.2, `logs` are the page's alone (`PAGE_ONLY_HOOKS`); a service's hooks are the library's
+(`ContainerHost`). The command line calls the code itself: that is not an ask.
 
 ## From the command line
 

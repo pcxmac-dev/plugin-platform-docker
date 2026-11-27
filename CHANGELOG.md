@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.2 (2026-11-27)
+
+Two findings of the review of 2026-11-26 (item 14), both P2. No new requirement.
+
+- **`local` is this machine's engine, or it is not asked** (F3). The engine named `local` names no context and no
+  host, so the docker command's current context decided where it went: after `docker context use vps`, or under
+  `DOCKER_CONTEXT` or `DOCKER_HOST`, it was the VPS, shown as "this machine", "ready" and "on this machine's disk", and
+  a service's plan put its container, its volumes and a port opened to "your network" there. Its name was taken for
+  it (`_here`). Now, before it is asked anything (at every read, and anew before every change, log and pull), the
+  command is asked where it points: `docker context inspect`, which reads the client's own files and asks no engine
+  (`Engine.reaches`, `engines.follows`, `here_endpoint`).
+  - At this machine's (a named pipe, a unix socket, tcp to loopback): asked as before, and every command of it names
+    that context (`Engine.pinned`: `docker --context NAME ...`), the page's and a service's alike, so a `docker context
+    use` made after the read moves none of them. The engines table says where it points.
+  - At another machine's: not asked at all (not its version, not a listing), "not asked" in the table with the reason
+    in words; its target is "not here" for every service plugin; a change asked of it is refused in the same words.
+    The remote engine stays what it was: the one listed by its own name (`context:vps`), which hosts no service.
+  - A command that cannot say (nerdctl: no contexts): read as before, its row says so, and it hosts no service.
+  - `runtime_of` refuses an engine that is not shown to be here, whoever asks.
+  An engine reached through WSL is its distribution's own and is not asked this.
+- **A container's log is read from the page alone** (F2): `logs` moves from `READ_HOOKS` to `PAGE_ONLY_HOOKS`. A log
+  holds whatever its software prints (Jenkins prints its unlock password into it), and as a read any plugin, and any
+  program on this machine through the platform, had those lines, past the page-only hooks made to keep such words to
+  you. Another plugin's ask and an ask that names no one are refused (403) before the engine is asked anything;
+  liminal-platform asks its login whether you are at the page (401 otherwise). `refresh` and `details` stay reads.
+- Its API card names the new call (`docker context inspect`).
+
+Not this plugin's to change: `hosted_logs`, a service's log through the library's `ContainerHost`, is still declared
+a read there (`READ_HOOKS`), so through the platform it is asked as the page without the login's word.
+
+Tests: `local` pointed at a context elsewhere and at a `DOCKER_HOST` elsewhere (nothing but where it points asked, the
+target not here, each change refused, a plan refused through the service interface with no command sent); `local` on
+this machine (each command naming the context read, a service's too; then, by its order, the context changed and a
+change asked: refused, nothing stopped, what was kept still naming this machine's); a command with no contexts; the
+endpoints and docker's answer as it prints it; a log refused to another plugin and to no one with nothing asked of the
+engine, and read for the page. Each part taken out once fails one of them.
+
 ## 0.5.1 (2026-11-26)
 
 The search box's two hooks are asked only from the page. The user, 2026-11-26: "Yes, closed by default" (liminal-libs

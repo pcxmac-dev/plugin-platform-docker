@@ -46,9 +46,19 @@ class FakeEngine:
         self.volumes, self.networks = rows("volumes.jsonl"), rows("networks.jsonl")
         self.search: dict[str, list[dict]] = {}  # what `docker search TERM` lists, by term (0.2.0)
         self.asked: list[list[str]] = []
+        # 0.5.2: where the docker command points while it names no context and no host (its current context and that
+        # context's endpoint, as `docker context inspect` prints them); None: a command that has no contexts (nerdctl)
+        self.context: tuple[str, str] | None = ("default", "npipe:////./pipe/docker_engine")
+        self.log: tuple[str, str] | None = None  # a container's log (output, errors) when not the recorded one
 
     def answer(self, args):
         self.asked.append(args)
+        if args[:2] == ["context", "inspect"]:  # the client's own files: answered whether its daemon runs or not
+            if self.context is None:
+                return 1, "", 'unknown command "context" for "nerdctl"'
+            name, end = self.context
+            return 0, json.dumps({"Name": name, "Metadata": {}, "Endpoints": {"docker": {"Host": end, "SkipTLSVerify": False}},
+                                  "TLSMaterial": {}, "Storage": {"MetadataPath": "<IN MEMORY>", "TLSPath": "<IN MEMORY>"}}) + "\n", ""
         if args[:1] == ["version"]:
             return (0, recorded("version.json"), "") if self.daemon else (1, recorded("version-no-daemon.json"), NO_DAEMON)
         if not self.daemon:
@@ -59,7 +69,7 @@ class FakeEngine:
         if args[0] in listing:
             return 0, "".join(json.dumps(r) + "\n" for r in listing[args[0]]), ""
         if args[0] == "logs":
-            return 0, recorded("logs-out.txt"), recorded("logs-err.txt")
+            return (0, *self.log) if self.log is not None else (0, recorded("logs-out.txt"), recorded("logs-err.txt"))
         if args[0] == "pull":
             repo, _, tag = args[1].partition(":")
             self.images.append({**self.images[0], "Repository": repo, "Tag": tag or "latest", "ID": "sha256:" + "5" * 64})
@@ -88,7 +98,8 @@ class FakeEngine:
 
 class Docker:
     """The runner the plugin is given: each command to the engine its argv names (WSL's distribution, a context, the
-    host, else this machine's), the argv kept whole."""
+    host, else this machine's), the argv kept whole. A context that is no engine of its own here is the engine the
+    command is already at (0.5.2: `local` is sent to the context it was read to point at, by name)."""
 
     def __init__(self, **engines):
         self.engines = engines
@@ -99,7 +110,8 @@ class Docker:
         at = next(i for i, a in enumerate(argv) if os.path.basename(a) in ("docker", "docker.exe"))
         args, key = list(argv[at + 1:]), "wsl" if argv[0] == "wsl" else "local"
         while args[:1] in (["--context"], ["-H"]):
-            key, args = (args[1] if args[0] == "--context" else "host"), args[2:]
+            named = args[1] if args[0] == "--context" else "host"
+            key, args = (named if named in self.engines else key), args[2:]
         return self.engines[key].answer(args)
 
     def stream(self, argv, timeout, line, stop=None):
@@ -616,3 +628,192 @@ def test_the_streamed_command_is_killed_once_it_is_asked_to_stop(monkeypatch):
     with pytest.raises(eng.Cancelled, match="asked to stop"):
         eng.stream(["docker", "pull", "postgres:17"], 60, lambda s: None, asked.is_set)
     assert made[0].dead.is_set()
+
+
+# -- 0.5.2: `local` is this machine's engine, or it is not asked (the review of 2026-11-26, F3) --------------------------
+LOCAL = Instance("local", "this machine", command="docker", source="the docker command")
+VPS = Instance("context:vps", "ssh://liminal@vps.example.net", command="docker", context="vps", source="a docker context")
+INSPECT = ["docker", "context", "inspect", "--format", "{{json .}}"]
+
+
+def local_plugin(local, **others):
+    """The plugin over this machine's docker command (`local`) and, when given, the context vps beside it."""
+    run = Docker(local=local, **others)
+    found = [LOCAL, *([VPS] if "vps" in others else [])]
+    return DockerPlugin(find=lambda: found, runner=run, streamer=run.stream, wsl=Wsl(runner=FakeWsl())), run
+
+
+def test_local_whose_docker_command_points_at_another_machine_is_not_asked():
+    """`docker context use vps`: the engine named local was the VPS, shown as "this machine", and a service's plan put
+    its data there. Where the command points is read first (docker context inspect: the client's own files, no engine
+    asked), and then nothing else is asked of it: not its version, not a listing, not a change, and it hosts nothing."""
+    local, vps = FakeEngine(), FakeEngine(containers=[], images=[])
+    local.context = ("vps", "ssh://liminal@vps.example.net")
+    p, run = local_plugin(local, vps=vps)
+    s = p.status()
+    why = ("its docker command points at the context vps (ssh://liminal@vps.example.net): another machine's engine, which "
+           "local never means (docker context use, or DOCKER_CONTEXT, chose it; that engine is listed here as context:vps)")
+    row = engine_tables(s)[0]["rows"][0]
+    assert row[1] == {"text": "this machine", "sub": "the context vps (ssh://liminal@vps.example.net)"}
+    assert row[3] == {"text": "not asked", "sub": why}
+    assert s["shown"].startswith("context:vps") and s["engines"].startswith(f"local: {why}; context:vps: running")
+    # of the docker command that names no context, only where it points was asked
+    assert [c for c in run.calls if "--context" not in c] == [INSPECT] and local.asked == [INSPECT[1:]]
+    targets = {t.id: t for t in p.runtime_targets()}
+    assert (targets["local"].here, targets["local"].state, targets["local"].why) == (False, "not here", why)
+    assert targets["context:vps"].state == "not here"  # as before: a service's data stays on this machine
+    with pytest.raises(Refusal, match="local does not answer now: its docker command points at the context vps"):
+        p.runtime_of(targets["local"])
+    asked = len(vps.asked)
+    for change in (lambda: p.ask("container", "local", "web", "stop"), lambda: p.ask("remove_container", "local", "web", True),
+                   lambda: p.ask("logs", "local", "web", None), lambda: p.ask("pull", "local", "nginx:1.28"),
+                   lambda: p.ask("remove_image", "local", "nginx:1.27", True)):
+        with pytest.raises(ValueError, match="local is not asked now: its docker command points at the context vps"):
+            change()
+    assert all(a == INSPECT[1:] for a in local.asked) and len(vps.asked) == asked  # each asked where it points, no more
+
+
+def test_local_under_a_docker_host_elsewhere_says_docker_host_and_one_on_loopback_is_this_machines():
+    local = FakeEngine()
+    local.context = ("default", "ssh://liminal@vps.example.net")  # DOCKER_HOST: the default context's endpoint
+    p, run = local_plugin(local)
+    s = p.status()
+    assert s["valid"] is False and s["why"] == (
+        "no Docker engine can be read: local: its docker command points at the context default (ssh://liminal@vps.example.net): "
+        "another machine's engine, which local never means (DOCKER_HOST sets that)")
+    assert run.calls == [INSPECT]
+    local.context = ("default", "unix:///run/user/1000/docker.sock")  # rootless Docker's DOCKER_HOST: this machine's
+    assert p.ask("refresh")["lines"] == ["local: running 29.9.3"]
+    since = run.calls[1:]
+    assert since[0] == INSPECT and len(since) == 6 and all(c[:3] == ["docker", "--context", "default"] for c in since[1:])
+    assert p.runtime_targets()[0].here is True
+
+
+def test_local_on_this_machine_is_sent_to_the_context_read_by_name_whatever_is_chosen_after():
+    """The docker command points at this machine's engine (Docker Desktop's context, a named pipe): local is asked, and
+    every command of it names that context, so a `docker context use` made after the read moves none of them. By its
+    order: read, then the context changed, then a change asked, then a service's commands built from what was kept."""
+    local, vps = FakeEngine(), FakeEngine(containers=[], images=[])
+    local.context = ("desktop-linux", "npipe:////./pipe/dockerDesktopLinuxEngine")
+    p, run = local_plugin(local, vps=vps)
+    s = p.status()
+    assert engine_tables(s)[0]["rows"][0][1] == {"text": "this machine",
+                                                 "sub": "the context desktop-linux (npipe:////./pipe/dockerDesktopLinuxEngine)"}
+    assert s["shown"] == "local (this machine)" and s["containers"] == "2 running of 3"
+    mine = [c for c in run.calls if c[1:3] != ["--context", "vps"]]
+    # where it points first; then its version, its listings and the services' reads, each naming the context read
+    assert mine[0] == INSPECT and len(mine) > 6 and all(c[:3] == ["docker", "--context", "desktop-linux"] for c in mine[1:])
+    assert any("label=liminal=service" in c for c in mine)  # the library's DockerRuntime among them: its prefix carries it
+    t = next(t for t in p.runtime_targets() if t.id == "local")
+    assert (t.here, t.state, t.why) == (True, "ready", "")
+    assert p.runtime_of(t).prefix == ["docker", "--context", "desktop-linux"]  # a service's commands too
+    local.context = ("vps", "ssh://liminal@vps.example.net")  # `docker context use vps`, inside what the read keeps
+    asked = len(vps.asked)
+    with pytest.raises(ValueError, match="local is not asked now: its docker command points at the context vps"):
+        p.ask("container", "local", "web", "stop")  # read anew before the change: refused, nothing stopped anywhere
+    assert len(vps.asked) == asked and not any(a[0] == "stop" for a in local.asked + vps.asked)
+    assert p.runtime_of(t).prefix == ["docker", "--context", "desktop-linux"]  # what was kept still names this machine's
+    assert p.ask("refresh")["lines"][0].startswith("local: its docker command points at the context vps")
+    local.context = ("desktop-linux", "npipe:////./pipe/dockerDesktopLinuxEngine")
+    done = p.ask("container", "local", "web", "stop")
+    assert done["ok"] and ["docker", "--context", "desktop-linux", "stop", "-t", "20", "web"] in run.calls
+
+
+def test_a_docker_command_that_cannot_say_where_it_points_is_read_as_before_and_hosts_no_service():
+    local = FakeEngine()
+    local.context = None  # nerdctl (LIMINAL_DOCKER_COMMAND): it has no contexts
+    p, run = local_plugin(local)
+    s = p.status()
+    note = ('where its docker command points could not be read (unknown command "context" for "nerdctl"), so it is not shown '
+            "to be this machine's engine and hosts no service (a service's data stays on this machine: decision 13)")
+    row = engine_tables(s)[0]["rows"][0]
+    assert row[1] == "this machine" and row[3] == {"text": "running", "sub": note} and s["valid"] is True
+    assert ["docker", "version", "--format", "{{json .}}"] in run.calls and not any("--context" in c for c in run.calls)
+    t = p.runtime_targets()[0]
+    assert (t.here, t.state, t.why) == (False, "not here", note)
+    with pytest.raises(Refusal, match="local hosts no service: where its docker command points could not be read"):
+        p.runtime_of(t)
+    assert p.ask("container", "local", "web", "stop")["ok"]  # its page's own changes, as before
+
+
+def test_an_endpoint_of_this_machine_and_a_context_as_docker_prints_it():
+    for end in ("npipe:////./pipe/docker_engine", "unix:///var/run/docker.sock", "UNIX:///run/user/1000/docker.sock",
+                "tcp://127.0.0.1:2375", "tcp://localhost:2376/", "tcp://[::1]:2375"):
+        assert eng.here_endpoint(end), end
+    for end in ("ssh://liminal@vps.example.net", "tcp://10.0.0.5:2376", "tcp://127.0.0.1.example.net:2375",
+                "tcp://localhost.example.net", "https://127.0.0.1:2376", "this machine", "", None):
+        assert not eng.here_endpoint(end), end
+    one = {"Name": "vps", "Endpoints": {"docker": {"Host": "ssh://me@vps"}}}
+    assert eng.current_context(json.dumps(one)) == eng.current_context(json.dumps([one], indent=4)) == ("vps", "ssh://me@vps")
+    for wrong in ("", "[]", "{}", "not json", json.dumps({"Name": "vps"}),
+                  json.dumps({"Name": "--host=ssh://x", "Endpoints": {"docker": {"Host": "unix:///var/run/docker.sock"}}}),
+                  json.dumps({"Name": "vps", "Endpoints": {"kubernetes": {"Host": "https://x"}}})):
+        with pytest.raises(DockerError, match="docker context inspect named no context"):
+            eng.current_context(wrong)
+    assert eng.follows(LOCAL) and not eng.follows(VPS)
+    assert not eng.follows(Instance("local", "this machine", command="wsl -d Liminal-Ubuntu --exec docker"))
+    assert not eng.follows(Instance("host", "tcp://10.0.0.5:2376", host="tcp://10.0.0.5:2376"))
+    e = eng.Engine.for_instance(LOCAL, runner=lambda argv, timeout: (0, "", ""))
+    with pytest.raises(DockerError, match="is not a docker context's name"):
+        e.pinned("--host=ssh://x")
+    assert e.pinned("default").line("ps") == [e.command, "--context", "default", "ps"] and e.where == "this machine"
+
+
+# -- 0.5.2: a container's log is read from the page alone (the review of 2026-11-26, F2) -------------------------------
+UNLOCK = "5f0a1c9e7b3d4e2f8a6b0c1d2e3f4a5b"
+
+
+def test_a_containers_log_is_read_only_from_the_page():
+    """Jenkins prints its unlock password into its container's log. As a read (until 0.5.1), any plugin and any program
+    on this machine, through the platform, had those lines. Another plugin's ask and an ask that names no one are
+    refused before the engine is asked anything; the page's own ask reads them as before. Asked through the library's
+    own App, whose ask names who asks as the platform's does."""
+    asking = pytest.importorskip("liminal_libs.apps.asking", reason="no hook is asked only from its page before liminal-libs 1.66.0")
+    from liminal_libs import internal
+    from liminal_libs.apps import App
+    from liminal_libs.machines.plugin import MachinePlugin
+
+    class Neighbour(MachinePlugin):
+        name, title = "neighbour", "Neighbour"
+
+        def wants(self, hook, *args):
+            """Not a hook: one of Docker's asked through the app."""
+            return self.app.ask("docker", hook, *args)
+
+    class Platform(App):
+        NAME, TITLE, ICON = "platform", "Platform", "chip"
+
+        def from_page(self, hook, *args):
+            with asking.asking(asking.PAGE):
+                return self.ask("docker", hook, *args)
+
+    name = "liminal-jenkins-ci-controller"
+    engine = FakeEngine(containers=[{**rows("ps.jsonl")[0], "Names": name, "Labels": "liminal=service,liminal.service=jenkins/ci"}])
+    engine.log = ("2026-11-08T09:14:03.000000000Z Please use the following password to proceed to installation:\n"
+                  f"2026-11-08T09:14:03.100000000Z {UNLOCK}\n", "")
+    p, run, wsl = plugin("Running", engine=engine)
+    assert "logs" in internal.page_only(p) and "logs" not in internal.declared(p, "READ_HOOKS")
+    audience = getattr(internal, "audience", None)  # liminal-libs 1.107.0: what the platform asks its login for
+    assert audience is None or audience(p, "logs") == "page"
+    assert asking.refusal(p, "logs", asking.PAGE) == ""
+    assert asking.refusal(p, "logs", "neighbour") == ("docker's logs is asked only from its page, never by another plugin: "
+                                                      "neighbour asked it.")
+    assert asking.refusal(p, "logs", None) == ("docker's logs is asked only from its page. This ask names no asker: neither "
+                                               "the page nor a plugin.")
+    app, neighbour = Platform(log=lambda m: None, login=None), Neighbour()
+    app.attach(p)
+    app.attach(neighbour)
+    try:
+        args = ("wsl-ubuntu", name, 200)
+        for ask in (lambda: neighbour.wants("logs", *args), lambda: app.ask("docker", "logs", *args)):
+            with pytest.raises(asking.AskRefused, match="docker's logs is asked only from its page") as refused:
+                ask()
+            assert refused.value.status == 403 and refused.value.hook == "logs" and UNLOCK not in str(refused.value)
+        assert run.calls == [] and engine.asked == []  # refused before the engine, or WSL, is asked anything
+        got = app.from_page("logs", *args)
+        assert got["ok"] and any(line.endswith(UNLOCK) for line in got["lines"])
+        assert ["logs", "--tail", "200", "--timestamps", name] in engine.asked
+        assert neighbour.wants("refresh")["ok"]  # a read, as before
+    finally:
+        app.detach(neighbour.name)
+        app.detach(p.name)

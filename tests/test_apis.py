@@ -99,6 +99,13 @@ def test_its_cards_are_sound_and_written_for_plugin_api_2_2():
 def test_the_cards_name_every_call_the_plugin_makes_and_no_other(tmp_path):
     p, engine, reg = flows()
     made = {verb(a) for a in engine.asked}
+    # 0.5.2: this machine's own docker command is asked where it points before its engine `local` is asked anything
+    from test_plugin import FakeEngine, local_plugin
+
+    local = FakeEngine()
+    local_plugin(local)[0].status()
+    assert local.asked[0] == ["context", "inspect", "--format", "{{json .}}"]
+    made |= {verb(a) for a in local.asked}
     # 0.4.0: every command a service's plans run (the library's FakeDocker records them as the plugin sends them)
     from test_services import service_flow
 

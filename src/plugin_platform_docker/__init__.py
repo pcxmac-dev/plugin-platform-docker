@@ -17,6 +17,14 @@ WSL plugin offers in a distribution that is not Liminal's own is not asked at al
 reads when the platform asks (what it read kept READ_S, so the page's refreshes do not ask every engine again; a change
 reads again at once), holds no process and no thread between asks, and forgets what it read when detached.
 
+The engine named `local` is this machine's, or it is not asked (0.5.2; the review of 2026-11-26, F3): it names no
+context and no host, so the docker command's current context decides where it goes (`docker context use`,
+DOCKER_CONTEXT, DOCKER_HOST: a VPS as easily as this PC). Before it is asked anything, at every read and before every
+change, `docker context inspect` says where that is (it asks no engine): this machine's (a named pipe, a unix socket,
+tcp to loopback) and its commands are sent to that context by name from then on; another machine's and it is not
+asked, in words; a command that cannot say is read as before but hosts no service. A container's log is read from the
+page alone (0.5.2, F2: `logs` is page-only, as a log holds what its software prints: Jenkins its unlock password).
+
     python -m plugin_platform_docker status | engines | containers|images|volumes|networks [ENGINE]
                                     | logs ENGINE NAME [LINES] | start|stop|restart ENGINE NAME
                                     | remove ENGINE NAME [--force] | pull ENGINE IMAGE | rmi ENGINE IMAGE [--force]
@@ -45,13 +53,13 @@ from liminal_libs.sources.keys import KeyVar
 
 from . import apis as cards
 from .catalog import PICKS
-from .engines import (STOP_S, Cancelled, Engine, anonymous, broken, created, image_ref, liminal_service, local_time, names, ports,
-                      service_run, short, span, stream, users_of, words, wsl_target)
+from .engines import (STOP_S, Cancelled, Engine, anonymous, broken, created, follows, here_endpoint, image_ref, liminal_service,
+                      local_time, names, pointed, ports, service_run, short, span, stream, users_of, words, wsl_target)
 from .search import Outcome, Searcher, where_choices
 from .sources import SOURCES, Http, canonical, pull_ref, registry_of
 from .sources import shown as shown_ref
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 WEBSITE_VAR = "DOCKER_HUB_WEBSITE_SEARCH"  # the user's setting: Docker Hub's website search too (undocumented; off)
 KEYS = (KeyVar(WEBSITE_VAR, label="Docker Hub's website search", secret=False,
                hint=("optional: on to also ask Docker Hub's website search (undocumented: its ranking, badges and pull counts "
@@ -93,7 +101,9 @@ class Refusal(ValueError):
 class Seen:
     """An engine as last read: asked or not (an engine in a stopped WSL distribution is not), answering, its versions
     ({client, engine, os, arch}), why it does not answer or was not asked, its WSL distribution when reached through WSL,
-    and whether it waits for that distribution to run."""
+    and whether it waits for that distribution to run. For the engine that names no context and no host (`local`,
+    0.5.2: Reach): the context its commands are sent to by name, where its docker command points in words, and why
+    that could not be read."""
 
     instance: Instance
     asked: bool
@@ -102,6 +112,9 @@ class Seen:
     why: str = ""
     distribution: str = ""
     stopped: bool = False
+    context: str = ""
+    points: str = ""
+    unread: str = ""
 
     @property
     def name(self) -> str:
@@ -116,6 +129,20 @@ class Seen:
         if self.answering:
             return f"{self.name}: running {self.version.get('engine') or ''}".rstrip()
         return f"{self.name}: {self.why}"
+
+
+@dataclass(frozen=True)
+class Reach:
+    """Where the docker command of the engine that names no context and no host points (`local`: engines.follows),
+    read before it is asked anything else (0.5.2; the review of 2026-11-26, F3): `context`, its current context's name
+    once that context's endpoint is this machine's (its commands are then sent to it by name); `points`, that in
+    words; `elsewhere`, why it is not asked (it is another machine's engine); `unread`, why it could not be read (it is
+    then read as before, and hosts no service). All "" for an engine that names its own context or host."""
+
+    context: str = ""
+    points: str = ""
+    elsewhere: str = ""
+    unread: str = ""
 
 
 @dataclass
@@ -250,13 +277,17 @@ class DockerPlugin(ContainerHost):
              "logs", "pull", "remove_image", "search", "details", "clear_search")
     # 0.5.0 (liminal-libs 1.97.0): a service's recipe's command in its running part (docker exec), its owner's alone
     PLUGIN_ONLY_HOOKS = ContainerHost.RUN_HOOKS
-    READ_HOOKS = ("refresh", "logs", "details")  # its own reads, at last declared (0.4.0), beside the base's
+    READ_HOOKS = ("refresh", "details")  # its own reads, at last declared (0.4.0), beside the base's
     # its own changes, from its page alone (0.4.0; the networking design's §8.1, N1 a): no other plugin asks them
     # 0.5.1 (the user, 2026-11-26: "Yes, closed by default"): the search box's two with them. A search sends its words
     # to Docker Hub through the engine, to Quay and to Artifact Hub and replaces what the page's table keeps; the
     # results forgotten empty it: both a choice of the person at the page. With them every hook says who may ask it
     # (liminal-libs 1.107.0's conformance.warnings is empty)
-    PAGE_ONLY_HOOKS = ("choose_engine", "container", "remove_container", "pull", "remove_image", "search", "clear_search")
+    # 0.5.2 (the review of 2026-11-26, F2): a container's log with them, a read no longer. A log holds whatever its
+    # software prints (Jenkins prints its unlock password into it), and as a read any program on this machine had it
+    # through the platform, past the page-only hooks made to keep such words to the person at the page
+    PAGE_ONLY_HOOKS = ("choose_engine", "container", "remove_container", "pull", "remove_image", "search", "clear_search",
+                       "logs")
     JOB_HOOKS = ("pull",)  # hooks the platform may run as a job, their lines followed on the page (liminal-platform 0.19.0)
     # a pull's job may be asked to stop (liminal-platform 0.31.0's Cancel, and its stop): its `log.cancelled` is looked at
     # while docker pull runs, which is then killed (the review of 2026-11-21, item 26, finding 17)
@@ -330,27 +361,56 @@ class DockerPlugin(ContainerHost):
             return f"{d.name} is {str(d.state).lower()}, and a look never starts it", d.name, True
         return "", d.name, False
 
-    def _engine(self, i: Instance) -> Engine:
+    def _engine(self, i: Instance, context: str = "") -> Engine:
+        """`i`'s Engine; with `context` (0.5.2: the one its docker command was read to point at, this machine's), every
+        command of it sent to that context by name."""
         engine = Engine.for_instance(i, runner=self._runner)
         if self._streamer is not None:
             engine._stream = self._streamer
-        return engine
+        return engine.pinned(context) if context else engine
 
-    def _probe(self, i: Instance, states: dict, plugins: set[str]) -> Seen:
+    def _reach(self, i: Instance, found=()) -> Reach:
+        """Where `i`'s docker command points, read now, for the engine that names no context and no host (`local`:
+        engines.follows); Reach() for one that names its own. No engine is asked: `docker context inspect` reads the
+        client's own files. `found`: the engines listed, so that the words name the one that context is listed as."""
+        if not follows(i):
+            return Reach()
+        try:
+            name, end = self._engine(i).reaches()
+        except (DockerError, ValueError) as e:
+            return Reach(unread=f"where its docker command points could not be read ({words(e)}), so it is not shown to "
+                                "be this machine's engine and hosts no service (a service's data stays on this machine: "
+                                "decision 13)")
+        points = pointed(name, end)
+        if here_endpoint(end):
+            return Reach(context=name, points=points)
+        how = "DOCKER_HOST sets that" if name == "default" else "docker context use, or DOCKER_CONTEXT, chose it"
+        listed = next((x.name for x in found if x.context == name and x.name != i.name), "")
+        return Reach(points=points, elsewhere=(
+            f"its docker command points at {points}: another machine's engine, which {i.name} never means ({how}"
+            + (f"; that engine is listed here as {listed}" if listed else "") + ")"))
+
+    def _probe(self, i: Instance, states: dict, plugins: set[str], found=()) -> Seen:
         why, distribution, stopped = self._gate(i, states, plugins)
         if why:
             return Seen(i, asked=False, answering=False, why=why, distribution=distribution, stopped=stopped)
+        # 0.5.2 (the review of 2026-11-26, F3): `local` is wherever its docker command points, so that is read before
+        # it is asked anything: another machine's engine is not asked at all
+        reach = self._reach(i, found)
+        if reach.elsewhere:
+            return Seen(i, asked=False, answering=False, why=reach.elsewhere, points=reach.points)
+        kept = {"distribution": distribution, "context": reach.context, "points": reach.points, "unread": reach.unread}
         try:
-            version = self._engine(i).version()
+            version = self._engine(i, reach.context).version()
         except (DockerError, ValueError) as e:
-            return Seen(i, asked=True, answering=False, why=words(e), distribution=distribution)
-        return Seen(i, asked=True, answering=True, version=version, distribution=distribution)
+            return Seen(i, asked=True, answering=False, why=words(e), **kept)
+        return Seen(i, asked=True, answering=True, version=version, **kept)
 
     def _list(self, seen: Seen) -> Listing:
         """The shown engine's four listings, read at once (each its own Engine: one command each)."""
         def one(kind: str):
             try:
-                return kind, self._engine(seen.instance).listing(kind), ""
+                return kind, self._engine(seen.instance, seen.context).listing(kind), ""
             except (DockerError, ValueError) as e:
                 return kind, None, words(e)
         out = Listing()
@@ -370,7 +430,7 @@ class DockerPlugin(ContainerHost):
             found = self._instances()
             plugins = self._plugins()
             states = self._states() if any(wsl_target(i.command)[0] for i in found) else {}
-            seen = tuple(_each(lambda i: self._probe(i, states, plugins), found))
+            seen = tuple(_each(lambda i: self._probe(i, states, plugins, found), found))
             shown = (next((e for e in seen if e.name == choice), None) or next((e for e in seen if e.answering), None)
                      or (seen[0] if seen else None))
             listing = self._list(shown) if shown is not None and shown.answering else None
@@ -555,8 +615,9 @@ class DockerPlugin(ContainerHost):
             v = e.version
             sub = " · ".join(x for x in (f"client {v['client']}" if v.get("client") else "", f"{v['os']}/{v.get('arch', '')}" if v.get("os") else "") if x)
             source = e.instance.source if e.instance.source != e.name else f"the {e.name} plugin's"
-            rows.append([cell(e.name, source or None), e.instance.where,
-                         cell(v.get("engine") or "–", sub or None), cell(e.state, e.why or None)])
+            # 0.5.2: for `local`, where its docker command points as it was read, or why that could not be
+            rows.append([cell(e.name, source or None), cell(e.instance.where, e.points or None),
+                         cell(v.get("engine") or "–", sub or None), cell(e.state, e.why or e.unread or None)])
         table = {"title": "Docker engines",
                  "note": ("This machine's docker command and its contexts, LIMINAL_DOCKER_HOST, and Docker inside Liminal's WSL "
                           "distributions (asked only while WSL lists the distribution running: a look never starts it)."),
@@ -809,7 +870,8 @@ class DockerPlugin(ContainerHost):
 
     def _ready(self, engine) -> tuple[Engine, Instance]:
         """The engine named, to be asked now: refused when it is not here, or is not to be asked (in a stopped WSL
-        distribution: a change does not start it either)."""
+        distribution: a change does not start it either; `local` while its docker command points at another machine's
+        engine, read anew here whatever the last read kept: 0.5.2)."""
         name = str(engine if engine is not None else "").strip()
         found = self._instances()
         i = next((x for x in found if x.name == name), None)
@@ -819,7 +881,10 @@ class DockerPlugin(ContainerHost):
         why, _, _ = self._gate(i, states, self._plugins())
         if why:
             raise ValueError(f"{name} is not asked now: {why}")
-        return self._engine(i), i
+        reach = self._reach(i, found)
+        if reach.elsewhere:
+            raise ValueError(f"{name} is not asked now: {reach.elsewhere}")
+        return self._engine(i, reach.context), i
 
     @staticmethod
     def _name(name) -> str:
@@ -899,7 +964,8 @@ class DockerPlugin(ContainerHost):
 
     def logs(self, engine, name, lines=None) -> dict:
         """A container's last `lines` lines (LOG_LINES unless given, at most MAX_LOG_LINES): its output and its errors in
-        the order written, each at this machine's local time. Nothing is changed."""
+        the order written, each at this machine's local time. Nothing is changed. From the page alone (0.5.2,
+        PAGE_ONLY_HOOKS): a log holds whatever its software prints, a password it made for its first sign-in too."""
         n = self._name(name)
         try:
             count = LOG_LINES if lines in (None, "") else int(lines)
@@ -1010,14 +1076,20 @@ class DockerPlugin(ContainerHost):
 
     # -- the one "run a service" interface (0.4.0, liminal-libs 1.93.0's ContainerHost) ---------------------------------
     @staticmethod
-    def _here(i: Instance) -> tuple[bool, str]:
+    def _here(e: Seen) -> tuple[bool, str]:
         """Whether an engine is this machine's (only those host services: their data would live elsewhere): Docker
-        inside Liminal's WSL distributions, this machine's docker, and a context or host whose endpoint is this
+        inside Liminal's WSL distributions; this machine's docker (`local`) once its docker command was read to point
+        at this machine's engine (0.5.2, the review of 2026-11-26, F3: until then its name was taken for it, and a
+        `docker context use vps` put a service's data on the VPS); and a context or host whose endpoint is this
         machine's (npipe, unix, or tcp to loopback)."""
-        if wsl_target(i.command)[0] or i.name == "local":
+        i = e.instance
+        if wsl_target(i.command)[0]:
             return True, ""
-        end = str(i.host or i.where or "").strip().lower()
-        if end.startswith(("npipe:", "unix:")) or re.match(r"^tcp://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?/?$", end):
+        if follows(i):
+            if e.context:
+                return True, ""
+            return False, e.unread or e.why or f"where {i.name}'s docker command points was not read"
+        if here_endpoint(i.host or i.where):
             return True, ""
         return False, f"{i.name} is reached at {i.where}: a service's data stays on this machine (decision 13)"
 
@@ -1031,7 +1103,7 @@ class DockerPlugin(ContainerHost):
             through, _ = wsl_target(e.instance.command)
             v = e.version
             system = str(v.get("os") or "linux")
-            here, why = self._here(e.instance)
+            here, why = self._here(e)
             state = "ready" if e.answering else "stopped" if e.stopped else "not answering"
             why = why or e.why
             if here and e.answering and system != "linux":
@@ -1061,7 +1133,10 @@ class DockerPlugin(ContainerHost):
         seen = self._read().engine(target.id)
         if seen is None or not seen.answering:
             raise Refusal(f"{target.id} does not answer now: {seen.why if seen else 'it is not here'}")
-        e = self._engine(seen.instance)
+        here, why = self._here(seen)
+        if not here:  # 0.5.2: never built for an engine that is not shown to be this machine's, whoever asks
+            raise Refusal(f"{target.id} hosts no service: {why}")
+        e = self._engine(seen.instance, seen.context)  # `local`: the context read, by name (0.5.2)
         kind = _Desktop if (target.stack == "windows" and not target.wsl) else DockerRuntime
         return kind(e.line(), self._service_command, self._streamer or stream, version=target.version, arch=target.arch,
                     wsl=bool(target.wsl), trusted=("eth0",) if target.stack in ("wsl", "linux") else (),
