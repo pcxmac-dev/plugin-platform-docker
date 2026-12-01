@@ -5,6 +5,7 @@ docker command goes through the plugin's own runner to the library's FakeDocker;
 runs, nothing is pulled, no port is opened, no distribution is booted."""
 from __future__ import annotations
 
+import itertools
 import json
 
 import pytest
@@ -26,6 +27,9 @@ SECRET = "canary-Qz71-never-shown"
 # and a Roll back… puts back that one (it took the newest whole backup until then)
 LABELLED = hasattr(C, "BACKUP_LABEL")
 CONTROLLER, HOME = "liminal-jenkins-ci-controller", "liminal-jenkins-ci-home"
+# liminal-libs 1.111.1 (the user, 2026-11-30: "Keep it until answered"): the older …-previous stays until the update's
+# new container has answered (Docker keeps the one set aside under …-before)
+KEPT_UNTIL_ANSWERED = hasattr(C, "PREVIOUS_KEPT_UNTIL_ANSWERED")
 
 
 class Frame(App):
@@ -294,6 +298,56 @@ def test_a_rollback_after_updates_that_failed_puts_back_the_backup_of_the_update
     assert end["ok"], end
     assert world.fake.volumes[HOME]["files"]["config.xml"] == b"<older/>"  # not <newer/>
     assert world.fake.containers[CONTROLLER]["image"].endswith(DIG)
+
+
+@pytest.mark.skipif(not KEPT_UNTIL_ANSWERED, reason="liminal-libs before 1.111.1 removes the older …-previous first")
+def test_an_update_keeps_the_older_previous_until_its_new_container_has_answered(world):
+    """liminal-libs 1.111.1 (the user, 2026-11-30: "Keep it until answered"), on Docker inside Liminal-Ubuntu: while
+    a second update's new container is waited for, the one it set aside is …-before and the older …-previous is still
+    there; it is removed only once the new one has answered, as the one before takes its name."""
+    world.grant()
+    world.carry("install", spec(), target="wsl-ubuntu")
+    _, end = world.carry("update", _of("sha256:" + "b" * 64))
+    assert end["ok"], end
+    second = world.fake.containers[CONTROLLER]["id"]
+    names = [CONTROLLER, CONTROLLER + "-before", CONTROLLER + "-previous"]
+    seen: list = []
+
+    def health(host, port, path):  # asked while the new container is waited for
+        seen.append([n for n in names if n in world.fake.containers])
+        return True
+    world.docker.out.health = health
+    _, end = world.carry("update", _of("sha256:" + "c" * 64))
+    assert end["ok"], end
+    assert seen and all(s == names for s in seen)  # all three meanwhile
+    assert [n for n in names if n in world.fake.containers] == [CONTROLLER, CONTROLLER + "-previous"]
+    assert world.fake.containers[CONTROLLER + "-previous"]["id"] == second  # the one before; the older one removed
+
+
+@pytest.mark.skipif(not KEPT_UNTIL_ANSWERED, reason="liminal-libs before 1.111.1 removes the older …-previous first")
+def test_an_update_whose_new_container_never_answers_keeps_the_older_previous_to_go_back_to(world):
+    """The order the user answered (2026-11-30: "Keep it until answered"), on Docker inside Liminal-Ubuntu: a second
+    update's new container never answered, and its undo named the one before back. The older …-previous was removed
+    before the swap, so a Roll back… had nothing to go back to; it is kept now, and the Roll back… goes back to it."""
+    world.grant()
+    world.carry("install", spec(), target="wsl-ubuntu")
+    first = world.fake.containers[CONTROLLER]["id"]
+    _, end = world.carry("update", _of("sha256:" + "b" * 64))
+    assert end["ok"], end
+    second = world.fake.containers[CONTROLLER]["id"]
+    assert world.fake.containers[CONTROLLER + "-previous"]["id"] == first
+    ticks = itertools.count(0, 100)
+    world.docker.out.health = lambda host, port, path: False
+    world.docker.out.clock = lambda: float(next(ticks))
+    _, end = world.carry("update", _of("sha256:" + "c" * 64))
+    assert end["ok"] is False and "did not answer" in end["answer"]["said"]
+    assert world.fake.containers[CONTROLLER]["id"] == second and world.fake.containers[CONTROLLER]["state"] == "running"
+    assert world.fake.containers[CONTROLLER + "-previous"]["id"] == first  # the older one, kept to go back to
+    assert CONTROLLER + "-before" not in world.fake.containers
+    world.docker.out.health = lambda host, port, path: True
+    _, end = world.carry("rollback")
+    assert end["ok"], end
+    assert world.fake.containers[CONTROLLER]["id"] == first and CONTROLLER + "-previous" not in world.fake.containers
 
 
 def test_an_engine_on_another_machine_never_hosts_a_service(tmp_path):

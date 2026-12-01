@@ -170,6 +170,13 @@ def test_the_card_says_inspect_reads_back_the_backup_a_container_names(tmp_path)
     assert not handed or "the backup the update that made a container made" in call.used
 
 
+def test_the_card_says_the_older_previous_is_removed_only_once_the_new_container_has_answered():
+    """liminal-libs 1.111.1 (the user, 2026-11-30: "Keep it until answered"): an update keeps the older ...-previous
+    until its new container has answered, and removes it only then: said where the card names the rename."""
+    call = next(c for c in card(cards.CLI).used if c.name.startswith("docker rename "))
+    assert "the older ...-previous removed only then" in call.used and "1.111.1" in call.used
+
+
 def test_the_changes_are_marked_as_writes_and_none_costs():
     cli = card(cards.CLI)
     writes = {verb(c.name.split()[1:]) for c in cli.used if c.writes}

@@ -161,8 +161,9 @@ DOCKER_CLI = Api(
         Call("docker rename NAME NEW", "a container renamed (POST /containers/{id}/rename)", "Containers",
              docs=_cli("container/rename"), writes=True,
              used=("an update: the current container kept as ...-before until its new one has answered, then named "
-                   "...-previous (liminal-libs 1.111.0: the mark an unproven update leaves on the container itself; "
-                   "before it, ...-previous at once), and named back by a rollback or an undo")),
+                   "...-previous, the older ...-previous removed only then (liminal-libs 1.111.0: the mark an unproven "
+                   "update leaves on the container itself, before it ...-previous at once; 1.111.1: the older one kept "
+                   "until then), and named back by a rollback or an undo")),
         Call("docker volume create --label ... NAME", "a named volume made (POST /volumes/create)", "Volumes",
              docs=_cli("volume/create"), writes=True, used="a service's data volume, labelled, at its install alone"),
         Call("docker volume inspect NAME", "a volume's description (GET /volumes/{name})", "Volumes",
