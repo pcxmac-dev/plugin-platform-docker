@@ -26,6 +26,15 @@ Two findings of the review of 2026-11-26 (item 14), both P2. No new requirement.
   you. Another plugin's ask and an ask that names no one are refused (403) before the engine is asked anything;
   liminal-platform asks its login whether you are at the page (401 otherwise). `refresh` and `details` stay reads.
 - Its API card names the new call (`docker context inspect`).
+- Then (the review's second pass, 2026-11-30): its card names every tool a throwaway container runs for a service's
+  rollback on liminal-libs 1.111.0, which reads the room beside the volume with its image's `df` and reads the backup
+  back into a folder of its own (`mkdir`, `tar`) before moving it into place (`find`, `rmdir`): the user's answers of
+  2026-11-27 ("refused, nothing changed"; "Restore first, swap after"); and its rename keeps the current container as
+  `...-before` until the new one has answered, then names it `...-previous` (the update guard "On the container
+  itself"). The plugin's own code did not change. A docker command that cannot say where it points (nerdctl) hosts no
+  service, as built; an engine reached through WSL is still its distribution's own and is not asked where it points
+  (not looked at again). Tests: every tool a throwaway container runs and each name a kept container takes, read from
+  the service flow, are on the card (each taken out once fails).
 
 Not this plugin's to change: `hosted_logs`, a service's log through the library's `ContainerHost`, is still declared
 a read there (`READ_HOOKS`), so through the platform it is asked as the page without the login's word.

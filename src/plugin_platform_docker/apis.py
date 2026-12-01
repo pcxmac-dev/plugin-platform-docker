@@ -127,10 +127,13 @@ DOCKER_CLI = Api(
              docs=_cli("image/rm"), writes=True),
         Call("docker search --no-trunc --limit 40 TERM", "Docker Hub searched by the engine (GET /images/search)",
              "Image search", used="Find an image: Docker Hub's results", docs=_cli("search")),
-        Call("docker run --rm --network none --entrypoint tar|find -v VOLUME IMAGE@DIGEST", "a throwaway container made "
-             "and started (POST /containers/create, then start)", "Containers", docs=_cli("container/run"), writes=True,
+        Call("docker run --rm --network none --entrypoint tar|find|df|mkdir|rmdir -v VOLUME IMAGE@DIGEST",
+             "a throwaway container made and started (POST /containers/create, then start)", "Containers",
+             docs=_cli("container/run"), writes=True,
              used=("a service's update: its volumes backed up through its own image's tar first; a rollback's backup "
-                   "put back (find, then tar), inside the approved plan's work alone")),
+                   "put back (liminal-libs 1.111.0: the room beside the volume read with df, the backup read back with "
+                   "tar into a folder of its own made with mkdir, then moved into place with find and that folder's "
+                   "rmdir; before it, find then tar), inside the approved plan's work alone")),
         Call("docker exec NAME cat PATH", "a command run in a running container (POST /containers/{id}/exec)", "Exec",
              docs=_cli("container/exec"), writes=True,
              used="a service's readable file (its spec names it; Jenkins' unlock password), for its own plugin alone"),
@@ -155,7 +158,9 @@ DOCKER_CLI = Api(
                   "service's readable file"),
         Call("docker rename NAME NEW", "a container renamed (POST /containers/{id}/rename)", "Containers",
              docs=_cli("container/rename"), writes=True,
-             used="an update: the current container kept as ...-previous, and named back by a rollback or an undo"),
+             used=("an update: the current container kept as ...-before until its new one has answered, then named "
+                   "...-previous (liminal-libs 1.111.0: the mark an unproven update leaves on the container itself; "
+                   "before it, ...-previous at once), and named back by a rollback or an undo")),
         Call("docker volume create --label ... NAME", "a named volume made (POST /volumes/create)", "Volumes",
              docs=_cli("volume/create"), writes=True, used="a service's data volume, labelled, at its install alone"),
         Call("docker volume inspect NAME", "a volume's description (GET /volumes/{name})", "Volumes",

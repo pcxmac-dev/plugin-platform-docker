@@ -132,6 +132,32 @@ def test_the_cards_name_every_call_the_plugin_makes_and_no_other(tmp_path):
     assert {"hub.docker.com", "quay.io", "artifacthub.io", "auth.docker.io", "registry-1.docker.io", "ghcr.io"} <= hosts
 
 
+def test_the_card_names_every_tool_a_throwaway_container_runs(tmp_path):
+    """liminal-libs 1.111.0 (the user's answers of 2026-11-27: a restore with no room for both copies "refused, nothing
+    changed"; "Restore first, swap after"): a rollback's restore reads the room beside the volume with its image's df and
+    reads the backup back into a folder of its own (mkdir, tar) before moving it into place (find, rmdir): each tool a
+    throwaway container of a service's plans runs is named on the card's call."""
+    from test_services import service_flow
+
+    used = {c["argv"][c["argv"].index("--entrypoint") + 1] for c in service_flow(tmp_path).calls
+            if "--entrypoint" in c["argv"] and "run" in c["argv"]}
+    call = next(c for c in card(cards.CLI).used if c.name.startswith("docker run --rm --network none --entrypoint "))
+    named = set(call.name.split("--entrypoint ", 1)[1].split()[0].split("|"))
+    assert {"tar", "find"} <= used and used <= named, used - named
+
+
+def test_the_card_names_each_name_a_kept_container_takes(tmp_path):
+    """liminal-libs 1.111.0 (the user, 2026-11-27: the update guard "On the container itself"): an update keeps the
+    current container as …-before until its new one has answered, then names it …-previous: each name a service's
+    plans give a container to keep it by is said on the card's rename."""
+    from test_services import service_flow
+
+    kept = {c["argv"][-1].rsplit("-", 1)[-1] for c in service_flow(tmp_path).calls if "rename" in c["argv"]
+            and c["argv"][-1].endswith(("-before", "-previous"))}
+    call = next(c for c in card(cards.CLI).used if c.name.startswith("docker rename "))
+    assert "previous" in kept and all(f"...-{k}" in call.used for k in kept), kept
+
+
 def test_the_changes_are_marked_as_writes_and_none_costs():
     cli = card(cards.CLI)
     writes = {verb(c.name.split()[1:]) for c in cli.used if c.writes}
