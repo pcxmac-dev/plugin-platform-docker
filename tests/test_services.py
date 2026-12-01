@@ -12,6 +12,7 @@ import pytest
 from liminal_libs.apps import App, asking
 from liminal_libs.apps.asking import AskRefused
 from liminal_libs.instances import Refusal
+from liminal_libs.machines import containers as C
 from liminal_libs.machines import standins
 from liminal_libs.machines.standins import FakeDocker, ServiceOwner, StandInNetworkHost, StandInWsl
 from liminal_libs.machines.wsl import Wsl
@@ -21,6 +22,10 @@ from test_plugin import FakeWsl, Ubuntu, booted
 
 DIG = "sha256:" + "a" * 64
 SECRET = "canary-Qz71-never-shown"
+# liminal-libs 1.111.0 (the user, 2026-11-30: "Label with its backup"): a container names the backup its update made,
+# and a Roll back… puts back that one (it took the newest whole backup until then)
+LABELLED = hasattr(C, "BACKUP_LABEL")
+CONTROLLER, HOME = "liminal-jenkins-ci-controller", "liminal-jenkins-ci-home"
 
 
 class Frame(App):
@@ -253,6 +258,42 @@ def service_flow(tmp_path) -> FakeDocker:
     w.jenkins.call("hosted_run", "jenkins/ci", "controller", "mkrepo", "second")
     w.jenkins.call("segments")
     return w.fake
+
+
+def _of(digest):
+    s = spec()
+    s["parts"][0]["image"]["digest"] = digest
+    return s
+
+
+@pytest.mark.skipif(not LABELLED, reason="liminal-libs before 1.111.0 puts back the newest whole backup")
+def test_a_rollback_after_updates_that_failed_puts_back_the_backup_of_the_update_it_undoes(world):
+    """The order the user asked about, on Docker inside Liminal-Ubuntu: the update a Roll back… undoes made a backup
+    (<older/>), and the version it put in wrote <newer/>. Two later updates each made another whole backup (<newer/>)
+    and then replaced nothing: their pull failed. The container names its own update's backup (a label the engine
+    keeps), pruning keeps that one besides the two newest, and the Roll back… puts it back, never a newer whole one."""
+    world.grant()
+    world.carry("install", spec(), target="wsl-ubuntu")
+    files = world.fake.volumes[HOME]["files"]
+    files["config.xml"] = b"<older/>"
+    _, end = world.carry("update", _of("sha256:" + "b" * 64))
+    assert end["ok"], end
+    folder = world.docker.out.folder / "containers" / "backups" / "jenkins-ci"
+    [first] = [d.name for d in folder.iterdir()]
+    assert world.fake.containers[CONTROLLER]["labels"]["liminal.backup"] == first
+    files["config.xml"] = b"<newer/>"
+    world.fake.fail["pull"] = "manifest unknown"
+    for _ in range(2):
+        _, end = world.carry("update", _of("sha256:" + "c" * 64))
+        assert end["ok"] is False and "manifest unknown" in end["answer"]["said"]
+    del world.fake.fail["pull"]
+    later = sorted(d.name for d in folder.iterdir() if d.name != first)
+    assert len(later) == 2 and first < later[0]
+    plan, end = world.carry("rollback", options={"choice": "backup"})
+    assert first in plan["words"] and not any(n in plan["words"] for n in later)
+    assert end["ok"], end
+    assert world.fake.volumes[HOME]["files"]["config.xml"] == b"<older/>"  # not <newer/>
+    assert world.fake.containers[CONTROLLER]["image"].endswith(DIG)
 
 
 def test_an_engine_on_another_machine_never_hosts_a_service(tmp_path):

@@ -158,6 +158,18 @@ def test_the_card_names_each_name_a_kept_container_takes(tmp_path):
     assert "previous" in kept and all(f"...-{k}" in call.used for k in kept), kept
 
 
+def test_the_card_says_inspect_reads_back_the_backup_a_container_names(tmp_path):
+    """liminal-libs 1.111.0 (the user, 2026-11-30: "Label with its backup"): a container an update made is handed the
+    backup that update made as a label (liminal.backup), and docker inspect reads it back for a Roll back…: where the
+    service flow hands it over, the card's inspect says so."""
+    from test_services import service_flow
+
+    handed = any("liminal.backup=" in " ".join(c["argv"]) for c in service_flow(tmp_path).calls
+                 if "create" in c["argv"])
+    call = next(c for c in card(cards.CLI).used if c.name.startswith("docker inspect "))
+    assert not handed or "the backup the update that made a container made" in call.used
+
+
 def test_the_changes_are_marked_as_writes_and_none_costs():
     cli = card(cards.CLI)
     writes = {verb(c.name.split()[1:]) for c in cli.used if c.writes}

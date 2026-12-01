@@ -147,7 +147,9 @@ DOCKER_CLI = Api(
              used=("an image built here for a service (0.5.0, liminal-libs 1.97.0): its context the pinned files alone, "
                    "each fetched and checked by sha256, and the Dockerfile; inside the approved plan's work alone")),
         Call("docker inspect --type container NAME", "an object's whole description (GET /containers/{id}/json)",
-             "Inspect", docs=_cli("inspect"), used="Liminal's services read back from their labels: state, exit, image"),
+             "Inspect", docs=_cli("inspect"),
+             used=("Liminal's services read back from their labels: state, exit, image, and the backup the update "
+                   "that made a container made (liminal-libs 1.111.0: the one a Roll back… puts back)")),
         Call("docker create --name NAME --label ... --restart no --memory BYTES IMAGE@DIGEST", "a container made, not "
              "started (POST /containers/create)", "Containers", docs=_cli("container/create"), writes=True,
              used=("a service's container, inside its approved plan's work: by digest, a memory limit, its labels, its "

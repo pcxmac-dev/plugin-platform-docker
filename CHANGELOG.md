@@ -35,6 +35,12 @@ Two findings of the review of 2026-11-26 (item 14), both P2. No new requirement.
   service, as built; an engine reached through WSL is still its distribution's own and is not asked where it points
   (not looked at again). Tests: every tool a throwaway container runs and each name a kept container takes, read from
   the service flow, are on the card (each taken out once fails).
+- And the user's answer of 2026-11-30 ("Label with its backup"): liminal-libs 1.111.0 hands each container an update
+  makes the backup that update made as a label (`liminal.backup`), reads it back with `docker inspect`, and its Roll
+  back… puts back exactly that one. The plugin's code did not change (the library's DockerRuntime); its card's
+  `docker inspect` says it reads that label back. Tests: two later updates whose pull failed after their whole
+  backups, the first update's backup kept and put back, never a newer one (skipped on liminal-libs 1.110.1); the card
+  says it where the service flow hands the label over (taken out, it fails).
 
 Not this plugin's to change: `hosted_logs`, a service's log through the library's `ContainerHost`, is still declared
 a read there (`READ_HOOKS`), so through the platform it is asked as the page without the login's word.
