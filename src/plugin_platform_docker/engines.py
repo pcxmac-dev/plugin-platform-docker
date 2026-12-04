@@ -58,13 +58,35 @@ def _dropped(env: dict) -> dict:
     return {k: v for k, v in env.items() if not k.upper().startswith("LIMINAL_") and k not in declared}
 
 
+def takes(fn, word: str) -> bool:
+    """0.5.6: whether `fn` names `word` among its own arguments (a test's service runner may not take `err`)."""
+    import inspect
+
+    try:
+        got = inspect.signature(fn).parameters.get(word)
+    except (TypeError, ValueError):
+        return False
+    return got is not None and got.kind in (got.POSITIONAL_OR_KEYWORD, got.KEYWORD_ONLY)
+
+
+def errors_into(err: str, done: tuple) -> tuple:
+    """0.5.6: a runner's answer whose errors it gave back, those errors written to the file `err` instead (as a runner
+    that takes `err=` writes them): (exit code, output, "")."""
+    code, got, said = done
+    with open(err, "wb") as sink:
+        sink.write(said if isinstance(said, bytes) else str(said or "").encode("utf-8"))
+    return code, got, ""
+
+
 def service_run(args, timeout: float, stdin: bytes | None = None, env: dict | None = None, binary: bool = False,
-                out: str | None = None):
+                out: str | None = None, err: str | None = None):
     """A service command (the library's DockerRuntime runner), windowless: `stdin` given to it, `env` laid over its
     environment (a secret's value travels there alone; through WSL its name in WSLENV), its output as bytes (`binary`)
     or written to the file `out` (a backup), never this process's standard input. Liminal's own variables and every
     plugin's declared pairs are left out of its environment, but for the values `env` hands it. (exit code, output,
-    errors)."""
+    errors). 0.5.6 (T37d; the T37c review's M2): `err`, with `out`, a file its errors are written to as they come (a
+    container's log: its standard error streamed a line at a time by the library, never held whole here); then its
+    errors answer ""."""
     args = [str(a) for a in args]
     given = dict(env or {})
     environment = {**_dropped({**os.environ, **UTF8_WSL}), **given}
@@ -72,6 +94,11 @@ def service_run(args, timeout: float, stdin: bytes | None = None, env: dict | No
         environment["WSLENV"] = f"{os.environ['WSLENV']}:{given['WSLENV']}"
     feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
+        if out and err:
+            with open(out, "wb") as sink, open(err, "wb") as errors:
+                done = subprocess.run(args, stdout=sink, stderr=errors, timeout=timeout, env=environment, **feed,
+                                      **no_window())
+            return done.returncode, b"", ""
         if out:
             with open(out, "wb") as sink:
                 done = subprocess.run(args, stdout=sink, stderr=subprocess.PIPE, timeout=timeout, env=environment,

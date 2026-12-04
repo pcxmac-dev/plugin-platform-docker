@@ -54,12 +54,13 @@ from liminal_libs.sources.keys import KeyVar
 from . import apis as cards
 from .catalog import PICKS
 from .engines import (STOP_S, Cancelled, Engine, anonymous, broken, created, follows, here_endpoint, image_ref, liminal_service,
-                      local_time, names, pointed, ports, service_run, short, span, stream, users_of, words, wsl_target)
+                      local_time, names, pointed, ports, service_run, short, span, stream, users_of, words, wsl_target,
+                      errors_into, takes)
 from .search import Outcome, Searcher, where_choices
 from .sources import SOURCES, Http, canonical, pull_ref, registry_of
 from .sources import shown as shown_ref
 
-__version__ = "0.5.5"
+__version__ = "0.5.6"
 WEBSITE_VAR = "DOCKER_HUB_WEBSITE_SEARCH"  # the user's setting: Docker Hub's website search too (undocumented; off)
 KEYS = (KeyVar(WEBSITE_VAR, label="Docker Hub's website search", secret=False,
                hint=("optional: on to also ask Docker Hub's website search (undocumented: its ranking, badges and pull counts "
@@ -1158,15 +1159,22 @@ class DockerPlugin(ContainerHost):
         return (any(service_of(c) for c in listing.containers or [])
                 or any("liminal=volume" in str(v.get("Labels") or "") for v in listing.volumes or []))
 
-    def _service_command(self, argv, timeout, stdin=None, env=None, binary=False, out=None):
+    def _service_command(self, argv, timeout, stdin=None, env=None, binary=False, out=None, err=None):
+        """0.5.6 (T37d): `err` (the library's DockerRuntime, keeping a container's log) handed on: to a service runner
+        that does not take it, its errors are written there once it answered."""
         if self._service_runner is not None:
+            if err is not None:
+                if takes(self._service_runner, "err"):
+                    return self._service_runner(argv, timeout, stdin=stdin, env=env, binary=binary, out=out, err=err)
+                return errors_into(err, self._service_runner(argv, timeout, stdin=stdin, env=env, binary=binary,
+                                                             out=out))
             return self._service_runner(argv, timeout, stdin=stdin, env=env, binary=binary, out=out)
         if self._runner is not None:  # a test's plain stand-in: what it cannot take is refused, never run for real
             if stdin is not None or env or out:
                 raise Refusal("this stand-in runner takes no standard input, environment or file: give a service runner")
             code, got, err = self._runner(argv, READ_S)
             return code, (got.encode("utf-8") if binary and isinstance(got, str) else got), err
-        return service_run(argv, timeout, stdin=stdin, env=env, binary=binary, out=out)
+        return service_run(argv, timeout, stdin=stdin, env=env, binary=binary, out=out, err=err)
 
     def _port_holders(self, port: int) -> list[str]:
         """Who listens on `port` of this machine, from its socket table (nothing is sent anywhere): each program in
