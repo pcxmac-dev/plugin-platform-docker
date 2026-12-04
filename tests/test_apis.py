@@ -14,6 +14,7 @@ import pytest
 
 import plugin_platform_docker as dk
 from liminal_libs import docker as library_docker
+from liminal_libs.machines.dockerruntime import DockerRuntime
 from liminal_libs.sources import apis as A
 from liminal_libs.sources.conformance import problems
 from plugin_platform_docker import apis as cards
@@ -175,6 +176,30 @@ def test_the_card_says_the_older_previous_is_removed_only_once_the_new_container
     until its new container has answered, and removes it only then: said where the card names the rename."""
     call = next(c for c in card(cards.CLI).used if c.name.startswith("docker rename "))
     assert "the older ...-previous removed only then" in call.used and "1.111.1" in call.used
+
+
+def _whole_logs(argv) -> bool:
+    """A `docker logs` that reads all of a container's log (no --tail), stamped."""
+    words = argv[argv.index("docker") + 1:]
+    return words[:1] == ["logs"] and "--timestamps" in words and "--tail" not in words
+
+
+@pytest.mark.skipif(not hasattr(DockerRuntime, "full_logs"),
+                    reason="liminal-libs before 1.115.1 keeps no container's log")
+def test_the_card_names_the_whole_log_kept_before_a_container_is_removed(tmp_path):
+    """0.5.5 (liminal-libs 1.115.1, T47 review M4; the user: "Keep all logs until an agent analyzes them"): a service's
+    container's whole log is read (docker logs --timestamps, no --tail) before the container is removed: the card names
+    that read on its own, with what it is for, and the read is made where the service flow removes a container."""
+    from test_services import service_flow
+
+    calls = [c["argv"] for c in service_flow(tmp_path).calls]
+    whole = [i for i, a in enumerate(calls) if _whole_logs(a)]
+    assert whole, "the service flow read no container's whole log"
+    removed = [i for i, a in enumerate(calls) if a[a.index("docker") + 1:][:1] == ["rm"]]
+    assert any(w < r and calls[w][-1] == calls[r][-1] for w in whole for r in removed)  # read first, of that container
+    call = next((c for c in card(cards.CLI).used if c.name == "docker logs --timestamps NAME"), None)
+    assert call is not None and not call.writes, "the card does not name the whole log's read"
+    assert "before the container is removed" in call.used and "1.115.1" in call.used
 
 
 def test_the_changes_are_marked_as_writes_and_none_costs():

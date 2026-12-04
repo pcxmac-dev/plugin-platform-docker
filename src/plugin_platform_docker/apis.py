@@ -112,6 +112,11 @@ DOCKER_CLI = Api(
              docs=_cli("network/ls")),
         Call("docker logs --tail N --timestamps NAME", "a container's last lines, its output and its errors "
              "(GET /containers/{id}/logs)", "Containers", used="Logs: a container's last lines", docs=_cli("container/logs")),
+        Call("docker logs --timestamps NAME", "all of a container's output and errors, each line with its stamp "
+             "(GET /containers/{id}/logs?timestamps=1)", "Containers", docs=_cli("container/logs"),
+             used=("0.5.5 (liminal-libs 1.115.1, T47 review M4): a service's container's whole log, read before the "
+                   "container is removed and kept in a new file in the platform's logs/containers folder, secrets "
+                   "masked (removing a container deletes the engine's log of it)")),
         Call("docker start NAME", "a stopped container started (POST /containers/{id}/start)", "Containers",
              used="Start… a container", docs=_cli("container/start"), writes=True),
         Call("docker stop -t 20 NAME", "a container stopped, killed after 20 s (POST /containers/{id}/stop)", "Containers",

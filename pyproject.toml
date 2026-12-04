@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plugin-platform-docker"
-version = "0.5.4"  # the plugin's own release (CHANGELOG.md); the app shows it on the Plugins view
+version = "0.5.5"  # the plugin's own release (CHANGELOG.md); the app shows it on the Plugins view
 description = "Docker for Liminal: every Docker engine here (this machine's, its contexts, a host, Docker inside Liminal's WSL distributions), each one's containers, images, volumes and networks, and the changes the platform's page confirms."
 readme = "README.md"
 # licence: 0BSD (LICENSE; what it and the software it uses ask, LICENSE.md). Not declared here as
