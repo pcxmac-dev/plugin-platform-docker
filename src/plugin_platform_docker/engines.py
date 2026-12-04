@@ -365,6 +365,18 @@ def anonymous(name: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{64}", str(name or "")))
 
 
+def log_stamp(seconds: str, fraction: str | None) -> str:
+    """A log line's UTC stamp (its seconds and their fraction) in the logs' form: local time with microseconds and
+    its offset (liminal-libs 1.115.0's logs.shown); with an older library, the local time of day as before."""
+    try:
+        from liminal_libs.logs import shown
+    except ImportError:
+        shown = None
+    if shown is not None:
+        return shown(f"{seconds}.{(fraction or '').ljust(9, '0')}Z")
+    return local_time(datetime.strptime(seconds, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc), "%H:%M:%S")
+
+
 def local_time(moment: datetime, fmt: str = "%b %d %H:%M") -> str:
     """An aware time at this machine's local time (in UTC where Windows cannot take it there: a time near 1970)."""
     try:
@@ -422,22 +434,20 @@ def users_of(image: dict, containers: list[dict]) -> list[str]:
 
 
 def log_lines(out: str, err: str) -> list[str]:
-    """docker logs --timestamps' two streams as one, in the order written, each line at this machine's local time and
-    cut at LINE_CHARS; a line without a stamp kept where its stream had it."""
+    """docker logs --timestamps' two streams as one, in the order written, each line at this machine's local time (the
+    logs' form: microseconds and the offset) and cut at LINE_CHARS; a line without a stamp kept where its stream had it."""
     rows = []
     for n, stream in enumerate((out or "", err or "")):
         for i, line in enumerate(stream.splitlines()):
             m = STAMP.match(line)
             if m:
-                rows.append((f"{m.group(1)}.{(m.group(2) or '').ljust(9, '0')}", n, i, m.group(1), m.group(3)))
+                rows.append((f"{m.group(1)}.{(m.group(2) or '').ljust(9, '0')}", n, i, (m.group(1), m.group(2)), m.group(3)))
             elif line.strip():
-                rows.append(("", n, i, "", line))
+                rows.append(("", n, i, None, line))
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
     shown = []
     for _, _, _, stamp, body in rows:
-        when = ""
-        if stamp:
-            when = local_time(datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc), "%H:%M:%S") + " "
+        when = log_stamp(*stamp) + " " if stamp else ""  # the logs' form (0.5.4): local, microseconds, offset
         shown.append((when + body)[:LINE_CHARS])
     return shown
 

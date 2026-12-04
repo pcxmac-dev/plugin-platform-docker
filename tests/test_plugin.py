@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import threading
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -310,10 +311,13 @@ def test_a_log_read_and_images_pulled_and_removed():
     a = p.ask("logs", "wsl-ubuntu", "web", None)
     assert ["logs", "--tail", "100", "--timestamps", "web"] in engine.asked
     assert a["said"] == f"the last 4 lines of web's log on wsl-ubuntu ({at_local(2026, 11, 8, 9, 14, 3)} to {at_local(2026, 11, 8, 9, 20, 12)})"
-    t = lambda *hms: at_local(2026, 11, 8, *hms, fmt="%H:%M:%S")  # noqa: E731
+    from liminal_libs.logs import shown
+
+    # 0.5.4: each stamp in the logs' form, local time with microseconds and its offset (liminal-libs 1.115.0)
+    t = lambda h, m, s, f=0: shown(f"2026-11-08T{h:02}:{m:02}:{s:02}.{f:06}Z")  # noqa: E731
     assert a["lines"] == [f"{t(9, 14, 3)} /docker-entrypoint.sh: Configuration complete; ready for start up",
-                          f"{t(9, 14, 3)} 2026/11/08 09:14:03 [notice] 1#1: nginx/1.27.2",  # its errors where they were written
-                          f'{t(9, 20, 11)} 172.17.0.1 - - [08/Nov/2026:09:20:11 +0000] "GET / HTTP/1.1" 200 615 "-" "curl/8.5.0"',
+                          f"{t(9, 14, 3, 100000)} 2026/11/08 09:14:03 [notice] 1#1: nginx/1.27.2",  # its errors where they were written
+                          f'{t(9, 20, 11, 500000)} 172.17.0.1 - - [08/Nov/2026:09:20:11 +0000] "GET / HTTP/1.1" 200 615 "-" "curl/8.5.0"',
                           f'{t(9, 20, 12)} 2026/11/08 09:20:12 [error] 29#29: *2 open() "/usr/share/nginx/html/favicon.ico" failed (2: No such file or directory)']
     assert p.ask("logs", "wsl-ubuntu", "web", 2)["lines"] == a["lines"][-2:]
     for wrong in (0, 2001, "many"):
@@ -494,6 +498,14 @@ def test_the_engines_words_and_what_their_listings_say():
     assert eng.broken(Instance("wsl-gentoo", "wsl-gentoo: WslError: no", source="wsl-gentoo"))
     assert not eng.broken(Instance("wsl-gentoo", "Docker in Liminal-Gentoo under WSL 2", source="wsl-gentoo"))
     assert eng.log_lines("no stamp here\n", "") == ["no stamp here"] and eng.span("", "") == ""
+    import plugin_platform_docker.engines as engines_mod
+
+    real = sys.modules.get("liminal_libs.logs")
+    sys.modules["liminal_libs.logs"] = None  # an older library, without logs.shown: the time of day, as before
+    try:
+        assert engines_mod.log_stamp("2026-11-08T09:14:03", "5") == at_local(2026, 11, 8, 9, 14, 3, fmt="%H:%M:%S")
+    finally:
+        sys.modules["liminal_libs.logs"] = real
 
 
 def test_the_command_line(monkeypatch, capsys):
