@@ -829,3 +829,13 @@ def test_a_containers_log_is_read_only_from_the_page():
     finally:
         app.detach(neighbour.name)
         app.detach(p.name)
+
+
+
+def test_an_odd_or_early_stamp_never_loses_the_logs_read():
+    """The log-timestamps review (L4): a stamp before 1970 (Windows' Python 3.12 raises there) or of year 1 is shown,
+    never raised, so the rest of the log is still read."""
+    from plugin_platform_docker.engines import log_stamp
+
+    for seconds, fraction in (("1960-06-01T12:00:00", "5"), ("0001-01-01T00:00:00", None), ("2026-11-08T09:30:01", "123456789")):
+        assert isinstance(log_stamp(seconds, fraction), str) and log_stamp(seconds, fraction)
