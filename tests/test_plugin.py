@@ -839,3 +839,17 @@ def test_an_odd_or_early_stamp_never_loses_the_logs_read():
 
     for seconds, fraction in (("1960-06-01T12:00:00", "5"), ("0001-01-01T00:00:00", None), ("2026-11-08T09:30:01", "123456789")):
         assert isinstance(log_stamp(seconds, fraction), str) and log_stamp(seconds, fraction)
+
+
+def test_its_library_floor_is_the_one_that_reads_two_pipes_as_it_counts_them():
+    """The T37d review's m3: its runner takes `err=`, which liminal-libs 1.116.4 asks for too, but only 1.116.5 counts
+    the turns two pipes take in the room it asks and masks docker's words before it cuts them; so 1.116.5 is its
+    floor. Undone (the floor it had), an install beside 1.116.4 is let through."""
+    import re
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    (floor,) = [d for d in project["project"]["dependencies"] if d.startswith("liminal-libs")]
+    got = tuple(int(x) for x in re.search(r">=\s*([\d.]+)", floor).group(1).split("."))
+    assert got >= (1, 116, 5), floor

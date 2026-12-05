@@ -21,7 +21,7 @@ None. The files under `tests/data/` are Liminal's own, made-up command output fo
 
 ## Dependencies (installed, not included)
 
-- **liminal-libs** (`liminal-libs>=1.97.0`): Liminal's own library (pcxmac-dev/liminal-libs). It is 0BSD under the same decision (D21) as this repository. Its own bundled parts and dependencies are listed in its LICENSE.md.
+- **liminal-libs** (`liminal-libs>=1.116.5`): Liminal's own library (pcxmac-dev/liminal-libs). It is 0BSD under the same decision (D21) as this repository. Its own bundled parts and dependencies are listed in its LICENSE.md.
 - **pytest** (the `dev` extra, for the tests only; not needed to run the plugin): MIT.
 
 These are installed by pip beside this package. None of them is included in this repository. They are notice-only: if you redistribute one, keep its licence notice with it.
